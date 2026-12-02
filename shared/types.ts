@@ -34,7 +34,24 @@ export interface CatalogItem {
   onHand: number;
   reorderThreshold: number;
   active: boolean;
+  /** Added automatically (e.g. from an emailed order) and not yet checked by an admin. */
+  needsReview: boolean;
+  /** Where the item came from when it was not typed in by hand, e.g. "email". */
+  source: string | null;
   updatedAt: string;
+}
+
+/** One email the order-inbox importer looked at. */
+export interface EmailImport {
+  id: number;
+  messageId: string;
+  fromEmail: string;
+  subject: string;
+  status: "imported" | "rejected" | "empty";
+  orderId: number | null;
+  createdItems: number;
+  detail: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface OrderSpecialRequest {

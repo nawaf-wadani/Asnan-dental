@@ -42,6 +42,8 @@ export const catalogCreateSchema = z.object({
   onHand: z.number().int().min(0).max(100000).optional(),
   reorderThreshold: z.number().int().min(0).max(100000).optional(),
   active: z.boolean().optional(),
+  /** Admin has checked an automatically added item. */
+  needsReview: z.boolean().optional(),
 });
 
 export const catalogUpdateSchema = catalogCreateSchema.partial().refine(

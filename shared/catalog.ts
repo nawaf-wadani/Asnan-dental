@@ -28,6 +28,7 @@ export const CATALOG_CATEGORIES: CatalogCategory[] = [
   { key: "surgical", label: "Surgical & Extraction" },
   { key: "impression", label: "Impression & Labs" },
   { key: "infection", label: "Infection Control & PPE" },
+  { key: "other", label: "Other / New items" },
 ];
 
 type RawItem = [sku: string, name: string, pkg: string, mfr: string];

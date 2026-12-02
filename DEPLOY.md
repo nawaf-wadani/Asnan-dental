@@ -96,6 +96,25 @@ OpenSSL: `openssl rand -base64 48`.
    you can blank out `ADMIN_PASSWORD` in Netlify if you like.
 5. Set opening stock counts in **Inventory** (or Admin → Catalog per item).
 
+## Orders by email (Grok bot)
+
+Orders placed outside the app (for example by the Grok bot) can be recorded in
+**Inventory → Order history** by emailing a summary to the orders mailbox. The
+subject must start with `ASNAN ORDER`, with one item per line:
+`quantity | name | item number | supplier | photo link`. **Admin → Email orders**
+shows the exact format, the latest emails, and a **Check inbox now** button.
+
+1. Turn on IMAP for the orders mailbox: Gmail (signed in as Orders@) → Settings →
+   See all settings → Forwarding and POP/IMAP → **Enable IMAP** → Save. In Google
+   Workspace the admin may also need to allow IMAP (Admin console → Apps → Google
+   Workspace → Gmail → End user access → POP and IMAP access).
+2. Nothing else is needed: the app reads with the same `SMTP_USER` / `SMTP_PASS`.
+3. Only senders in `ORDER_EMAIL_SENDERS` are accepted (default: the orders mailbox
+   and `ADMIN_EMAIL`). Add the address Grok sends from if it is different.
+
+Items that are not in the catalog yet are created in "Other / New items" and marked
+**New, check** in Admin → Catalog. The mailbox is only read; no email is changed.
+
 ## 7. Rename the site / custom domain (optional)
 
 Site configuration → **Change site name** → `asnan-orders` →

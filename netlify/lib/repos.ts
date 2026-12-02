@@ -1,7 +1,9 @@
 import { sql, queryRaw, withTransaction, pq } from "./db";
 import { HttpError } from "./http";
+import type { ParsedEmailOrder } from "../../shared/emailOrder";
 import type {
   CatalogItem,
+  EmailImport,
   Order,
   OrderSummary,
   ReceivingLine,
@@ -32,6 +34,8 @@ interface CatalogRow {
   on_hand: number;
   reorder_threshold: number;
   active: boolean;
+  needs_review: boolean;
+  source: string | null;
   updated_at: string;
 }
 
@@ -50,6 +54,8 @@ function toCatalogItem(r: CatalogRow): CatalogItem {
     onHand: r.on_hand,
     reorderThreshold: r.reorder_threshold,
     active: r.active,
+    needsReview: !!r.needs_review,
+    source: r.source ?? null,
     updatedAt: typeof r.updated_at === "string" ? r.updated_at : new Date(r.updated_at).toISOString(),
   };
 }
@@ -93,6 +99,7 @@ const CATALOG_COLUMN: Record<keyof CatalogUpdateInput, string> = {
   onHand: "on_hand",
   reorderThreshold: "reorder_threshold",
   active: "active",
+  needsReview: "needs_review",
 };
 
 export async function updateCatalogItem(sku: string, patch: CatalogUpdateInput): Promise<CatalogItem | null> {
@@ -739,4 +746,148 @@ export async function removeOrderLine(
     );
     return { orderId: l.order_id as number, name: l.name as string, qty: l.qty as number, receivedQty: l.received_qty as number };
   });
+}
+
+// ---------------------------------------------------------- email orders ---
+
+
+const OTHER_CATEGORY = { key: "other", label: "Other / New items" };
+
+/** Today's date at the clinic (Ontario), as YYYY-MM-DD. */
+function clinicToday(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Toronto" }).format(new Date());
+}
+
+/** Message-IDs from the list that have already been looked at. */
+export async function knownEmailIds(messageIds: string[]): Promise<Set<string>> {
+  if (messageIds.length === 0) return new Set();
+  const rows = await queryRaw<{ message_id: string }>(`SELECT message_id FROM email_imports WHERE message_id = ANY($1)`, [messageIds]);
+  return new Set(rows.map((r) => r.message_id));
+}
+
+/** Notes an email that was not turned into an order (wrong sender, nothing readable). */
+export async function logEmailSkip(
+  messageId: string,
+  from: string,
+  subject: string,
+  status: "rejected" | "empty",
+  detail: Record<string, unknown>,
+): Promise<void> {
+  await queryRaw(
+    `INSERT INTO email_imports (message_id, from_email, subject, status, detail)
+     VALUES ($1, $2, $3, $4, $5::jsonb) ON CONFLICT (message_id) DO NOTHING`,
+    [messageId, from, subject.slice(0, 300), status, JSON.stringify(detail)],
+  );
+}
+
+export interface EmailOrderResult {
+  orderId: number;
+  createdItems: string[];
+  restoredItems: string[];
+  lines: number;
+}
+
+/**
+ * Records an order that was already placed (and described in an email) in Order history.
+ * Every line is matched to the catalog by item number, then by name; anything not found is
+ * added as a new item flagged for an admin to check. Returns null if this email was already
+ * imported (safe to call twice for the same message).
+ */
+export async function recordEmailOrder(
+  messageId: string,
+  from: string,
+  subject: string,
+  order: ParsedEmailOrder,
+): Promise<EmailOrderResult | null> {
+  return withTransaction(async (q) => {
+    const claim = await q(
+      `INSERT INTO email_imports (message_id, from_email, subject, status)
+       VALUES ($1, $2, $3, 'imported') ON CONFLICT (message_id) DO NOTHING RETURNING id`,
+      [messageId, from, subject.slice(0, 300)],
+    );
+    if (claim.rows.length === 0) return null;
+    const importId = claim.rows[0].id as number;
+
+    const { rows: catalog } = await q(
+      `SELECT sku, name, item_number, pkg, manufacturer, supplier, category_label, active FROM catalog_items FOR UPDATE`,
+    );
+    const byNumber = new Map<string, any>();
+    const byName = new Map<string, any>();
+    const skus = new Set<string>();
+    const remember = (r: any) => {
+      skus.add(norm(r.sku));
+      if (!byNumber.has(norm(r.sku))) byNumber.set(norm(r.sku), r);
+      if (r.item_number && !byNumber.has(norm(r.item_number))) byNumber.set(norm(r.item_number), r);
+      if (!byName.has(norm(r.name))) byName.set(norm(r.name), r);
+    };
+    catalog.forEach(remember);
+
+    const createdItems: string[] = [];
+    const restoredItems: string[] = [];
+    const lines = new Map<string, { item: any; qty: number }>();
+    for (const [i, line] of order.lines.entries()) {
+      let item = (line.itemNumber && byNumber.get(norm(line.itemNumber))) || byName.get(norm(line.name));
+      if (!item) {
+        const sku = line.itemNumber && !skus.has(norm(line.itemNumber)) ? line.itemNumber : `EM${importId}-${i + 1}`;
+        const photo = line.link && /\.(jpe?g|png|webp|gif)(\?|$)/i.test(line.link) ? line.link : null;
+        const { rows } = await q(
+          `INSERT INTO catalog_items
+             (sku, name, category, category_label, supplier, item_number, photo_url, on_hand, reorder_threshold, needs_review, source)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 0, 1, TRUE, 'email')
+           RETURNING sku, name, item_number, pkg, manufacturer, supplier, category_label, active`,
+          [sku, line.name, OTHER_CATEGORY.key, OTHER_CATEGORY.label, line.supplier, line.itemNumber, photo],
+        );
+        item = rows[0];
+        remember(item);
+        createdItems.push(item.name);
+      } else if (!item.active) {
+        // An archived item was ordered again, so it is in use: put it back in the lists.
+        await q(`UPDATE catalog_items SET active = TRUE, updated_at = NOW() WHERE sku = $1`, [item.sku]);
+        item.active = true;
+        restoredItems.push(item.name);
+      }
+      const prev = lines.get(item.sku);
+      lines.set(item.sku, { item, qty: (prev?.qty ?? 0) + line.qty });
+    }
+
+    const units = [...lines.values()].reduce((s, l) => s + l.qty, 0);
+    const notes = [order.notes, `Recorded from email (${from})`].filter(Boolean).join(" · ");
+    const { rows: orderRows } = await q(
+      `INSERT INTO orders (created_by, created_by_email, assistant_name, order_date, urgency, notes, item_count, email_sent)
+       VALUES (NULL, $1, $2, $3, $4, $5, $6, TRUE) RETURNING id`,
+      [from, order.placedBy ?? "Grok (email)", clinicToday(), order.urgency, notes.slice(0, 2000), units],
+    );
+    const orderId = orderRows[0].id as number;
+
+    for (const { item, qty } of lines.values()) {
+      await q(
+        `INSERT INTO order_items (order_id, sku, name, qty, unit, manufacturer, supplier, category)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [orderId, item.sku, item.name, qty, item.pkg ?? null, item.manufacturer ?? null, item.supplier ?? null, item.category_label ?? null],
+      );
+    }
+
+    await q(`UPDATE email_imports SET order_id = $1, created_items = $2, detail = $3::jsonb WHERE id = $4`, [
+      orderId,
+      createdItems.length,
+      JSON.stringify({ createdItems, restoredItems, skipped: order.skipped, lines: lines.size, units }),
+      importId,
+    ]);
+    return { orderId, createdItems, restoredItems, lines: lines.size };
+  });
+}
+
+export async function listEmailImports(limit = 30): Promise<EmailImport[]> {
+  const rows = await queryRaw<any>(`SELECT * FROM email_imports ORDER BY created_at DESC LIMIT $1`, [limit]);
+  return rows.map((r) => ({
+    id: r.id,
+    messageId: r.message_id,
+    fromEmail: r.from_email,
+    subject: r.subject,
+    status: r.status,
+    orderId: r.order_id,
+    createdItems: r.created_items,
+    detail: r.detail ?? {},
+    createdAt: typeof r.created_at === "string" ? r.created_at : new Date(r.created_at).toISOString(),
+  }));
 }
