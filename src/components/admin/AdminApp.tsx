@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, ClipboardList, Mail, Copy, RefreshCw, Package, Users as UsersIcon, ScrollText, Download, Trash2, Plus, ImagePlus } from "lucide-react";
+import { BarChart3, ClipboardList, Package, Users as UsersIcon, ScrollText, Download, Trash2, Plus, ImagePlus } from "lucide-react";
 import { PATTERSON_PHOTOS } from "@shared/pattersonPhotos";
 import { compressImage } from "@/lib/photo";
 import { ItemPhoto } from "@/components/ui/ItemPhoto";
-import type { CatalogItem, EmailImport, Order, OrderSummary, Role, User } from "@shared/types";
-import { EMAIL_ORDER_TEMPLATE } from "@shared/emailOrder";
+import type { CatalogItem, Order, OrderSummary, Role, User } from "@shared/types";
 import { CATALOG_CATEGORIES } from "@shared/catalog";
 import {
   catalogApi,
@@ -13,7 +12,6 @@ import {
   statsApi,
   photosApi,
   photosFromPageApi,
-  emailOrdersApi,
   ApiError,
   type AuditEntry,
   type DashboardStats,
@@ -25,7 +23,7 @@ import { AppShell } from "@/components/AppShell";
 import { useToast } from "@/components/ui/toast";
 import { GlassCard, Button, Field, TextInput, ModalShell, Spinner } from "@/components/ui/primitives";
 
-type Tab = "dashboard" | "orders" | "email" | "catalog" | "users" | "audit";
+type Tab = "dashboard" | "orders" | "catalog" | "users" | "audit";
 
 export default function AdminApp() {
   return (
@@ -43,7 +41,6 @@ function AdminBody() {
   const tabs: { id: Tab; label: string; icon: typeof BarChart3 }[] = [
     { id: "dashboard", label: "Dashboard", icon: BarChart3 },
     { id: "orders", label: "Orders", icon: ClipboardList },
-    { id: "email", label: "Email orders", icon: Mail },
     { id: "catalog", label: "Catalog", icon: Package },
     { id: "users", label: "Users", icon: UsersIcon },
     { id: "audit", label: "Audit", icon: ScrollText },
@@ -66,7 +63,6 @@ function AdminBody() {
 
       {tab === "dashboard" && <DashboardTab BRAND={BRAND} />}
       {tab === "orders" && <OrdersTab BRAND={BRAND} />}
-      {tab === "email" && <EmailOrdersTab BRAND={BRAND} />}
       {tab === "catalog" && <CatalogTab BRAND={BRAND} />}
       {tab === "users" && <UsersTab BRAND={BRAND} />}
       {tab === "audit" && <AuditTab BRAND={BRAND} />}
@@ -284,12 +280,10 @@ function CatalogTab({ BRAND }: { BRAND: B }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const [onlyNew, setOnlyNew] = useState(false);
-  const toCheck = items.filter((i) => i.needsReview);
-  const filtered = useMemo(() => {
-    const base = onlyNew ? items.filter((i) => i.needsReview) : items;
-    return q.trim() ? base.filter((i) => (i.name + i.sku + (i.manufacturer ?? "")).toLowerCase().includes(q.toLowerCase())) : base;
-  }, [items, q, onlyNew]);
+  const filtered = useMemo(
+    () => (q.trim() ? items.filter((i) => (i.name + i.sku + (i.manufacturer ?? "")).toLowerCase().includes(q.toLowerCase())) : items),
+    [items, q],
+  );
 
   const [finding, setFinding] = useState("");
   const needPhoto = items.filter((i) => i.active && !i.photoUrl && !PATTERSON_PHOTOS[i.sku]);
@@ -323,17 +317,6 @@ function CatalogTab({ BRAND }: { BRAND: B }) {
           <Plus size={15} />
         </Button>
       </div>
-      {(toCheck.length > 0 || onlyNew) && (
-        <GlassCard BRAND={BRAND} className="p-3 flex items-center gap-3 flex-wrap" style={{ border: `1.5px solid ${BRAND.warning}` }}>
-          <span className="text-sm flex-1 min-w-[200px]">
-            <b>{toCheck.length}</b> item{toCheck.length === 1 ? " was" : "s were"} added automatically from emailed orders. Open each one, fix the name,
-            category or photo, and press Save to mark it checked.
-          </span>
-          <Button BRAND={BRAND} variant="ghost" onClick={() => setOnlyNew((v) => !v)}>
-            {onlyNew ? "Show all items" : "Show only these"}
-          </Button>
-        </GlassCard>
-      )}
       {dupes.length > 0 && (
         <GlassCard BRAND={BRAND} className="p-4 space-y-3" style={{ border: `1.5px solid ${BRAND.warning}` }}>
           <div>
@@ -378,14 +361,7 @@ function CatalogTab({ BRAND }: { BRAND: B }) {
         <GlassCard key={it.sku} BRAND={BRAND} className="p-3 flex items-center gap-3" style={{ opacity: it.active ? 1 : 0.5 }}>
           <ItemPhoto sku={it.sku} photoUrl={it.photoUrl} size={44} />
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-semibold truncate">
-              {it.needsReview && (
-                <span className="inline-flex items-center h-5 px-2 mr-1.5 rounded-full text-[10px] font-bold align-middle" style={{ background: BRAND.warningBg, color: BRAND.warning }}>
-                  New, check
-                </span>
-              )}
-              {it.name}
-            </div>
+            <div className="text-sm font-semibold truncate">{it.name}</div>
             <div className="text-[11px]" style={{ color: BRAND.muted }}>
               {it.sku} · {it.categoryLabel} · {it.manufacturer} · stock {it.onHand}
             </div>
@@ -473,13 +449,7 @@ function CatalogEditor({
         // Leave the stock count out unless it was changed here, so saving a photo or a name
         // never overwrites units that were received or counted in the meantime.
         const { onHand, ...rest } = f;
-        await catalogApi.update(item.sku, {
-          ...rest,
-          ...(onHand !== item.onHand ? { onHand } : {}),
-          ...(item.needsReview ? { needsReview: false } : {}),
-          categoryLabel,
-          photoUrl: photo,
-        });
+        await catalogApi.update(item.sku, { ...rest, ...(onHand !== item.onHand ? { onHand } : {}), categoryLabel, photoUrl: photo });
       } else {
         await catalogApi.create({ ...f, categoryLabel, photoUrl: photo });
       }
@@ -788,124 +758,6 @@ function AuditTab({ BRAND }: { BRAND: B }) {
         </div>
       ))}
       {entries.length === 0 && <p className="text-sm text-center py-8" style={{ color: BRAND.muted }}>No audit entries yet.</p>}
-    </div>
-  );
-}
-
-/** Orders placed elsewhere (e.g. by the Grok bot) and emailed to the orders inbox. */
-function EmailOrdersTab({ BRAND }: { BRAND: B }) {
-  const toast = useToast();
-  const [status, setStatus] = useState<{ mailbox: string | null; senders: string[]; imports: EmailImport[] } | null>(null);
-  const [checking, setChecking] = useState(false);
-
-  useEffect(() => {
-    emailOrdersApi
-      .status()
-      .then(setStatus)
-      .catch((e) => toast(e instanceof ApiError ? e.message : "Could not load email orders", "error"));
-  }, [toast]);
-
-  const checkNow = async () => {
-    setChecking(true);
-    try {
-      const r = await emailOrdersApi.checkNow();
-      setStatus({ mailbox: r.mailbox, senders: r.senders, imports: r.imports });
-      const added = r.outcomes.filter((o) => o.status === "imported");
-      if (r.error) toast(r.error, "error");
-      else if (added.length) toast(`${added.length} order${added.length === 1 ? "" : "s"} added to Order history`, "success");
-      else toast("No new order emails", "info");
-    } catch (e) {
-      toast(e instanceof ApiError ? e.message : "Could not check the inbox", "error");
-    } finally {
-      setChecking(false);
-    }
-  };
-
-  const copyTemplate = async () => {
-    try {
-      await navigator.clipboard.writeText(EMAIL_ORDER_TEMPLATE);
-      toast("Format copied", "success");
-    } catch {
-      toast("Select the text and copy it yourself", "warning");
-    }
-  };
-
-  if (!status) return <Spinner />;
-  const pill = (s: EmailImport["status"]) =>
-    s === "imported"
-      ? { label: "Added", bg: BRAND.successBg, fg: BRAND.success }
-      : s === "empty"
-        ? { label: "No items found", bg: BRAND.warningBg, fg: BRAND.warning }
-        : { label: "Not accepted", bg: `${BRAND.danger}1A`, fg: BRAND.danger };
-
-  return (
-    <div className="space-y-4">
-      <GlassCard BRAND={BRAND} className="p-4 space-y-3">
-        <div className="flex items-start gap-3 flex-wrap">
-          <div className="flex-1 min-w-[220px]">
-            <div className="text-sm font-semibold">Orders by email</div>
-            <p className="text-xs mt-1" style={{ color: BRAND.muted }}>
-              After an order is placed, send a summary to <b>{status.mailbox ?? "the orders mailbox (not set up)"}</b> with the subject{" "}
-              <b>ASNAN ORDER</b>. Every 15 minutes the app adds it to Order history (Inventory → Order history) so it can be received. Anything not in the
-              inventory yet is added as a new item in “Other / New items” and marked <b>New, check</b> in Catalog. Nothing is sent to a supplier.
-            </p>
-          </div>
-          <Button BRAND={BRAND} disabled={checking || !status.mailbox} onClick={checkNow}>
-            <RefreshCw size={14} /> {checking ? "Checking…" : "Check inbox now"}
-          </Button>
-        </div>
-        <div className="text-xs" style={{ color: BRAND.muted }}>
-          Accepted senders: {status.senders.length ? status.senders.join(", ") : "none"}. Change this with the ORDER_EMAIL_SENDERS setting in Netlify.
-        </div>
-      </GlassCard>
-
-      <GlassCard BRAND={BRAND} className="p-4 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="text-sm font-semibold">Format to give Grok</div>
-          <Button BRAND={BRAND} variant="ghost" onClick={copyTemplate}>
-            <Copy size={14} /> Copy
-          </Button>
-        </div>
-        <pre className="text-xs p-3 rounded-xl overflow-x-auto whitespace-pre-wrap" style={{ background: BRAND.surfaceSolid, border: `1px solid ${BRAND.borderSolid}`, color: BRAND.ink }}>
-          {EMAIL_ORDER_TEMPLATE}
-        </pre>
-        <p className="text-xs" style={{ color: BRAND.muted }}>
-          One item per line: quantity | name | item number | supplier | photo link. Only quantity and name are needed. Items are matched by item number
-          first, then by name.
-        </p>
-      </GlassCard>
-
-      <div className="space-y-2">
-        <div className="text-sm font-semibold">Latest emails</div>
-        {status.imports.length === 0 && (
-          <p className="text-xs" style={{ color: BRAND.muted }}>
-            No order emails yet.
-          </p>
-        )}
-        {status.imports.map((im) => {
-          const p = pill(im.status);
-          const created = (im.detail.createdItems as string[] | undefined) ?? [];
-          const reason = im.detail.reason as string | undefined;
-          return (
-            <GlassCard key={im.id} BRAND={BRAND} className="p-3 space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center h-6 px-2.5 rounded-full text-[11px] font-semibold" style={{ background: p.bg, color: p.fg }}>
-                  {p.label}
-                </span>
-                <span className="text-sm font-medium">{im.orderId ? `Order #${im.orderId}` : im.subject || "(no subject)"}</span>
-                <span className="text-[11px] ml-auto" style={{ color: BRAND.muted }}>
-                  {formatDateTime(im.createdAt)}
-                </span>
-              </div>
-              <div className="text-[11px]" style={{ color: BRAND.muted }}>
-                From {im.fromEmail}
-                {created.length ? ` · new items: ${created.join(", ")}` : ""}
-                {reason ? ` · ${reason}` : ""}
-              </div>
-            </GlassCard>
-          );
-        })}
-      </div>
     </div>
   );
 }

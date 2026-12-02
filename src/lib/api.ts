@@ -223,21 +223,3 @@ export const receivingAdminApi = {
   removeLine: (lineId: number) =>
     request<{ order: ReceivingOrder | null }>(`/api/receiving?lineId=${lineId}`, { method: "DELETE" }),
 };
-
-// ---- email orders (admin) ----
-import type { EmailImport } from "@shared/types";
-export interface EmailOrdersStatus {
-  mailbox: string | null;
-  senders: string[];
-  imports: EmailImport[];
-}
-export interface EmailCheckResult extends EmailOrdersStatus {
-  checked: number;
-  outcomes: { status: "imported" | "rejected" | "empty" | "already"; orderId?: number; createdItems?: string[]; reason?: string }[];
-  error: string | null;
-}
-export const emailOrdersApi = {
-  status: () => request<EmailOrdersStatus>("/api/email-orders"),
-  /** Read the orders inbox now instead of waiting for the 15-minute check. */
-  checkNow: () => request<EmailCheckResult>("/api/email-orders", { method: "POST" }),
-};
