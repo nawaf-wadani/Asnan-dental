@@ -8,6 +8,14 @@ import { LogoTile } from "@/components/ui/primitives";
 
 const POINTS = ["Order supplies in a few taps", "See what is running low at a glance", "Add low-stock items straight to your order"];
 
+const SSO_NOTES: Record<string, string> = {
+  expired: "That link from the front desk app has expired. Go back and press Order & inventory again, or sign in here",
+  off: "Signing in from the front desk app isn't set up yet. Sign in here",
+  "off-here": "Your account in the order app is switched off. Ask a manager",
+  busy: "Too many tries. Wait a few minutes and try again",
+  failed: "Couldn't sign you in from the front desk app. Try again, or sign in here",
+};
+
 export default function LoginScreen() {
   const { login } = useAuth();
   const [dark] = useDarkMode();
@@ -18,6 +26,17 @@ export default function LoginScreen() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [greeting, setGreeting] = useState("Welcome back");
+
+  // Coming back from a failed sign-in from the front desk app (functions/sso.ts).
+  const [ssoNote, setSsoNote] = useState("");
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get("sso");
+    if (!code) return;
+    setSsoNote(SSO_NOTES[code] ?? SSO_NOTES.failed);
+    url.searchParams.delete("sso");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }, []);
 
   useEffect(() => {
     const h = new Date().getHours();
@@ -84,6 +103,12 @@ export default function LoginScreen() {
           <p className="mt-2 text-base" style={{ color: BRAND.muted }}>
             Sign in with your clinic email.
           </p>
+          {ssoNote && (
+            <p role="status" className="mt-4 text-sm rounded-xl px-3 py-2.5 flex items-start gap-2" style={{ background: `${BRAND.danger}14`, color: BRAND.danger }}>
+              <AlertCircle size={16} className="flex-shrink-0 mt-0.5" aria-hidden />
+              <span>{ssoNote}.</span>
+            </p>
+          )}
 
           <label htmlFor="email" className="block text-sm font-medium mt-8 mb-2">
             Email
