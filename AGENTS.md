@@ -39,6 +39,19 @@ npm run typecheck   # tsc --noEmit — run before pushing
 npm run build       # vite build (what Netlify runs)
 ```
 
+## Sign-in from the front desk app
+
+`POST /api/auth/sso` (`netlify/functions/sso.ts`) is the one endpoint without
+`requireAuth`: a one-minute, single-use pass from the front desk app
+(asnan-tasks, "Order & inventory" in its menu, granted per person by a
+manager there) stands in for it. It is checked with `ORDER_SSO_SECRET` (the
+same value on both sites, 32+ characters; empty = off), issuer
+`asnan-front-desk`, audience `asnan-order`; its id goes in `sso_used_passes`
+(migration 0005) so it works once. The person's account here is found by
+email (role and switched-off state stay as set here), or made as staff with a
+random password. Failures go back to `/?sso=<reason>`, shown on the sign-in
+screen.
+
 ## Adding an API endpoint
 
 1. Add the zod schema to `netlify/lib/validation.ts`.

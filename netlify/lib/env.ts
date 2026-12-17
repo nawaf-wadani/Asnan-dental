@@ -18,6 +18,13 @@ function optional(name: string, fallback = ""): string {
 }
 
 export const env = {
+  /** Shared with the front desk app: checks the one-minute pass that signs
+   *  someone in here without a second password. At least 32 characters;
+   *  empty = that sign-in is off. */
+  get orderSsoSecret(): string {
+    const v = optional("ORDER_SSO_SECRET");
+    return v.length >= 32 ? v : "";
+  },
   get authSecret(): string {
     return required("AUTH_SECRET");
   },

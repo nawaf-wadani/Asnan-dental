@@ -141,3 +141,6 @@ export const receiveSchema = z.object({
     .max(500),
 });
 export type ReceiveInput = z.infer<typeof receiveSchema>;
+
+/** The front desk app's sign-in pass (a form field, see functions/sso.ts). */
+export const ssoFormSchema = z.object({ token: z.string().min(20).max(4000) });
